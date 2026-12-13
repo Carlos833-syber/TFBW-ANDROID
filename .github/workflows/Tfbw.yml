@@ -1,0 +1,68 @@
+name: Gerar APK de teste
+on:
+  push:
+    branches:
+      - coderabbit/gerar-apk-android
+      - main
+    paths:
+      - .github/workflows/android.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Baixar o código do port experimental
+        uses: actions/checkout@v4
+        with:
+          repository: Unknown15u/peanuts-native
+          ref: 5bb43ca13642e0b6ebd61f539e61f7c13d766e1f
+          path: source
+          persist-credentials: false
+      - name: Incluir suporte aos shaders do jogo
+        working-directory: source
+        run: |
+          git fetch --depth=1 https://github.com/Unknown15u/peanuts-native.git 3bc85c413c470687866ae373fa6e9b599521e318
+          git show --format= --binary 3bc85c413c470687866ae373fa6e9b599521e318 -- dm/gfx/tools/shader_split.py dm/tools/tests/test_split_snowdrop.py > "$RUNNER_TEMP/snowdrop.patch"
+          git apply --check "$RUNNER_TEMP/snowdrop.patch"
+          git apply "$RUNNER_TEMP/snowdrop.patch"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: android-actions/setup-android@v3
+      - name: Instalar ferramentas Android
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y zsh ninja-build cmake g++ zlib1g-dev
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'cmake;3.22.1' 'ndk;28.2.13676358' 'platform-tools'
+      - name: Testar leitura dos shaders
+        working-directory: source
+        run: python3 dm/tools/tests/test_split_snowdrop.py
+      - name: Compilar preparação de jogos no celular
+        working-directory: source
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_NOLOGO: '1'
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          zsh peanuts/scripts/ondevice-stage.sh "$RUNNER_TEMP/peanuts-stage" all
+      - name: Compilar APK
+        working-directory: source/android/app
+        run: |
+          ./gradlew --no-daemon -PnxApp=peanuts -PnxAppId=southpark -PnxLabel='South Park Test' -PnxGames=01008F2005154000 -PnxPackStage="$RUNNER_TEMP/peanuts-stage/stage" apk
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: south-park-android-test
+          path: source/android/app/out/nxnative-android-peanuts.apk
+          if-no-files-found: error
+          retention-days: 14
